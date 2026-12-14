@@ -127,6 +127,8 @@
     const fmtNum = (n) => Number(n || 0).toLocaleString();
     const fmtTime = (ts) => new Date(ts * 1000).toLocaleString();
 
+    const escapeHtml = (value) => String(value ?? "").replace(/[&<>"\x27]/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","\x27":"&#39;"}[c]));
+
     let chart;
 
     function renderChart(byDay) {
@@ -163,7 +165,7 @@
       }
       tbody.innerHTML = rows.map((r) => `
         <tr>
-          <td>${r.model}</td>
+          <td>${escapeHtml(r.model)}</td>
           <td class="num">${fmtNum(r.count)}</td>
           <td class="num">${fmtNum(r.total_tokens)}</td>
           <td class="num">${fmtUsd(r.cost_usd)}</td>
@@ -181,12 +183,12 @@
         return `
         <tr>
           <td>${fmtTime(r.ts)}</td>
-          <td>${r.model}</td>
+          <td>${escapeHtml(r.model)}</td>
           <td class="num">${fmtNum(r.prompt_tokens)}</td>
           <td class="num">${fmtNum(r.completion_tokens)}</td>
           <td class="num">${fmtUsd(r.cost_usd)}</td>
           <td class="num">${Math.round(r.latency_ms)} ms</td>
-          <td class="num ${ok ? "status-ok" : "status-err"}">${r.status}</td>
+          <td class="num ${ok ? "status-ok" : "status-err"}">${escapeHtml(r.status)}</td>
         </tr>`;
       }).join("");
     }
