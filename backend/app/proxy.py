@@ -73,7 +73,7 @@ async def _proxy(request: Request, base_url: str, path: str, flavor: str) -> Res
         upstream_headers = {
             k: v
             for k, v in resp.headers.items()
-            if k.lower() not in _HOP_BY_HOP | {"content-type"}
+            if k.lower() not in _HOP_BY_HOP | {"content-type", "content-encoding"}
         }
         try:
             payload = resp.json()
@@ -102,15 +102,22 @@ def _record(
     payload: dict, flavor: str, request: Request, latency_ms: float, status: int
 ) -> None:
     """Extract usage + model from a response payload and persist a row."""
-    usage = payload.get("usage") or {}
-    if flavor == "anthropic":
-        prompt = int(usage.get("input_tokens", 0) or 0)
-        completion = int(usage.get("output_tokens", 0) or 0)
-    else:  # openai
-        prompt = int(usage.get("prompt_tokens", 0) or 0)
-        completion = int(usage.get("completion_tokens", 0) or 0)
+    payload = payload if isinstance(payload, dict) else {}
+    usage = payload.get("usage")
+    usage = usage if isinstance(usage, dict) else {}
 
-    model = payload.get("model") or "unknown"
+    def token_count(value: object) -> int:
+        # SQLite INTEGER is signed 64-bit; reject malformed or excessive counts.
+        return value if type(value) is int and 0 <= value <= 2**62 - 1 else 0
+    if flavor == "anthropic":
+        prompt = token_count(usage.get("input_tokens"))
+        completion = token_count(usage.get("output_tokens"))
+    else:  # openai
+        prompt = token_count(usage.get("prompt_tokens"))
+        completion = token_count(usage.get("completion_tokens"))
+
+    model = payload.get("model")
+    model = model if isinstance(model, str) and model else "unknown"
     cost = cost_usd(model, prompt, completion)
 
     store.record(
