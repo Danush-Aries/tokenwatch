@@ -165,3 +165,36 @@ def test_api_usage_reflects_recorded_row(client):
     assert data["summary"]["total_tokens"] == 1500
     assert any(m["model"] == "claude-sonnet-4-6" for m in data["by_model"])
     assert len(data["recent"]) == 1
+
+
+@pytest.mark.parametrize("payload", [
+    [], None, {"usage": "invalid", "model": []},
+    {"usage": {"prompt_tokens": "bad", "completion_tokens": -1}, "model": {}},
+])
+def test_malformed_metadata_is_nonfatal(temp_store, payload):
+    from app.proxy import _record
+    _record(payload, "openai", None, 1.0, 200)
+    row = temp_store.recent(1)[0]
+    assert row["model"] == "unknown"
+    assert row["prompt_tokens"] == row["completion_tokens"] == 0
+
+
+def test_gzip_upstream_and_offline_startup(tmp_path, monkeypatch):
+    import gzip
+    from app.main import app
+    monkeypatch.setenv("TOKENWATCH_DB", str(tmp_path / "gzip.db"))
+    payload = {"model": "gpt-4o", "usage": {"prompt_tokens": 2, "completion_tokens": 3}}
+    raw = json.dumps(payload).encode()
+    transport = httpx.MockTransport(lambda request: httpx.Response(
+        200, content=gzip.compress(raw),
+        headers={"content-encoding": "gzip", "content-type": "application/json"},
+    ))
+    original = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda *a, **kw: original(*a, transport=transport, **kw))
+    with TestClient(app) as c:
+        assert c.get("/").status_code == 200
+        response = c.post("/v1/chat/completions", json={})
+        assert response.status_code == 200
+        assert response.json() == payload
+        assert "content-encoding" not in response.headers
+        assert c.get("/api/usage").json()["summary"]["total_tokens"] == 5
