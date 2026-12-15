@@ -1,8 +1,7 @@
-# tokenwatch
+# TokenWatch — LLM usage and cost monitoring
 
 A self-hosted LLM cost dashboard. tokenwatch is a **transparent proxy** that sits
-between your app and the Anthropic / OpenAI APIs: it forwards every request
-untouched, reads the `usage` block from the response, prices it against an
+between your app and the Anthropic / OpenAI APIs: it forwards supported API requests, reads the `usage` block from the response, prices it against an
 editable rate card, and shows you the running spend on a live dashboard.
 
 No SDK changes beyond one line — just point your client's `base_url` at tokenwatch.
@@ -16,7 +15,7 @@ No SDK changes beyond one line — just point your client's `base_url` at tokenw
 - **JSON API** at `/api/usage`
 - **One-command Docker** deploy
 
-## Quick start
+## Quickstart
 
 ### With uv
 
@@ -34,8 +33,7 @@ Open http://localhost:8000 for the dashboard.
 
 ## Point your SDK at tokenwatch
 
-Set the client `base_url` to your tokenwatch host. Auth headers are passed
-through to the real upstream unchanged.
+Set the client `base_url` to your tokenwatch host. Auth headers are passed to the configured upstream. Use only a trusted local or authenticated deployment; never expose the proxy publicly or commit provider credentials.
 
 **Anthropic (Python)**
 
