@@ -10,5 +10,5 @@ models:
   gpt-4o:                    { input: 2.50,  output: 10.00 }
   gpt-4o-mini:               { input: 0.15,  output: 0.60 }
   o3-mini:                   { input: 1.10,  output: 4.40 }
-  # Fallback used when a model is not listed (keeps cost non-null; flagged in UI).
+  # Fallback used when a model is not listed (keeps cost non-null).
   _default:                  { input: 1.00,  output: 3.00 }

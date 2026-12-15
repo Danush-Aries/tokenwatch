@@ -2,7 +2,7 @@ services:
   tokenwatch:
     build: .
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     environment:
       # Point these at your providers (defaults shown).
       TOKENWATCH_UPSTREAM_ANTHROPIC: https://api.anthropic.com
