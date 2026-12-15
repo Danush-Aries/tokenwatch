@@ -1,9 +1,8 @@
 """Transparent proxy router for Anthropic and OpenAI chat endpoints.
 
-Requests are forwarded verbatim to the configured upstream, the ``usage`` block
+Request bodies are passed to the configured upstream, the ``usage`` block
 is parsed from the response, cost is computed, and a row is recorded to SQLite.
-The upstream response (including errors) is returned unchanged so the proxy is a
-drop-in base URL replacement.
+Responses are buffered and decoded by HTTPX. Only JSON usage is accounted for.
 """
 
 from __future__ import annotations
@@ -27,6 +26,13 @@ _HOP_BY_HOP = {
     "keep-alive",
     "transfer-encoding",
     "accept-encoding",
+    "proxy-authorization",
+    "proxy-authenticate",
+    "te",
+    "trailer",
+    "upgrade",
+    "cookie",
+    "set-cookie",
 }
 
 
@@ -52,7 +58,7 @@ def _forward_headers(request: Request) -> dict[str, str]:
 async def _proxy(request: Request, base_url: str, path: str, flavor: str) -> Response:
     body = await request.body()
     headers = _forward_headers(request)
-    url = f"{base_url}{path}"
+    url = httpx.URL(f"{base_url}{path}").copy_with(query=request.scope["query_string"] or None)
 
     started = time.perf_counter()
     status = 0
@@ -76,12 +82,14 @@ async def _proxy(request: Request, base_url: str, path: str, flavor: str) -> Res
             if k.lower() not in _HOP_BY_HOP | {"content-type", "content-encoding"}
         }
         try:
-            payload = resp.json()
-        except Exception:
+            data = resp.json()
+            if isinstance(data, dict):
+                payload = data
+        except ValueError:
             payload = {}
-    except httpx.HTTPError as exc:
+    except httpx.HTTPError:
         status = 502
-        payload = {"error": {"type": "upstream_error", "message": str(exc)}}
+        payload = {"error": {"type": "upstream_error", "message": "Provider request failed"}}
         import json
 
         upstream_body = json.dumps(payload).encode()
@@ -104,20 +112,24 @@ def _record(
     """Extract usage + model from a response payload and persist a row."""
     payload = payload if isinstance(payload, dict) else {}
     usage = payload.get("usage")
-    usage = usage if isinstance(usage, dict) else {}
+    if not isinstance(usage, dict):
+        usage = {}
 
-    def token_count(value: object) -> int:
-        # SQLite INTEGER is signed 64-bit; reject malformed or excessive counts.
-        return value if type(value) is int and 0 <= value <= 2**62 - 1 else 0
+    def count(key: str) -> int:
+        # Ignore malformed values and prevent integer overflow on SQLite insert.
+        value = usage.get(key)
+        if isinstance(value, str) and value.isascii() and value.isdigit() and len(value) <= 10:
+            value = int(value)
+        return value if type(value) is int and 0 <= value <= 10**10 else 0
+
     if flavor == "anthropic":
-        prompt = token_count(usage.get("input_tokens"))
-        completion = token_count(usage.get("output_tokens"))
-    else:  # openai
-        prompt = token_count(usage.get("prompt_tokens"))
-        completion = token_count(usage.get("completion_tokens"))
+        prompt, completion = count("input_tokens"), count("output_tokens")
+    else:
+        prompt, completion = count("prompt_tokens"), count("completion_tokens")
 
     model = payload.get("model")
-    model = model if isinstance(model, str) and model else "unknown"
+    if not isinstance(model, str) or not model:
+        model = "unknown"
     cost = cost_usd(model, prompt, completion)
 
     store.record(

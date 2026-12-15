@@ -198,3 +198,86 @@ def test_gzip_upstream_and_offline_startup(tmp_path, monkeypatch):
         assert response.json() == payload
         assert "content-encoding" not in response.headers
         assert c.get("/api/usage").json()["summary"]["total_tokens"] == 5
+
+
+@pytest.fixture
+def upstream_client(tmp_path, monkeypatch):
+    """Run the ASGI app against a local transport with a per-test response."""
+    from app.main import app
+
+    monkeypatch.setenv("TOKENWATCH_DB", str(tmp_path / "usage.db"))
+    original = httpx.AsyncClient
+
+    def configure(handler):
+        transport = httpx.MockTransport(handler)
+        monkeypatch.setattr(
+            httpx, "AsyncClient", lambda **kwargs: original(transport=transport, **kwargs)
+        )
+        return TestClient(app)
+
+    return configure
+
+
+def test_openai_compressed_response_and_query(upstream_client):
+    import gzip
+
+    body = b'{"messages":[]}'
+    response_data = b'{"model":"gpt-4o","usage":{"prompt_tokens":20,"completion_tokens":5}}'
+
+    def handler(request):
+        assert request.url.query == b"x=one&x=two&v=a%2Fb"
+        assert request.content == body
+        assert request.headers["authorization"] == "Bearer fixture"
+        assert "cookie" not in request.headers
+        assert "proxy-authorization" not in request.headers
+        return httpx.Response(200, content=gzip.compress(response_data), headers={
+            "content-type": "application/json", "content-encoding": "gzip",
+            "x-request-id": "sample", "set-cookie": "session=test",
+        })
+
+    with upstream_client(handler) as c:
+        result = c.post("/v1/chat/completions?x=one&x=two&v=a%2Fb", content=body,
+                        headers={"authorization": "Bearer fixture", "cookie": "session=test",
+                                 "proxy-authorization": "test"})
+        assert result.content == response_data
+        assert "content-encoding" not in result.headers
+        assert "set-cookie" not in result.headers
+        assert result.headers["x-request-id"] == "sample"
+        recent = c.get("/api/usage").json()["recent"][0]
+        assert recent["total_tokens"] == 25
+        assert recent["cost_usd"] == pytest.approx(0.0001)
+
+
+@pytest.mark.parametrize("payload", [None, [], {"usage": "invalid"}, {
+    "usage": {"input_tokens": -4, "output_tokens": "bad"}, "model": [],
+}])
+def test_malformed_usage_preserves_error_response(upstream_client, payload):
+    body = json.dumps(payload).encode()
+    with upstream_client(lambda _: httpx.Response(429, content=body)) as c:
+        result = c.post("/v1/messages", json={})
+        assert result.status_code == 429
+        assert result.content == body
+        row = c.get("/api/usage").json()["recent"][0]
+        assert row["total_tokens"] == 0
+        assert row["status"] == 429
+
+
+def test_transport_errors_are_sanitized(upstream_client):
+    def handler(request):
+        raise httpx.ConnectError("private upstream details", request=request)
+
+    with upstream_client(handler) as c:
+        result = c.post("/v1/messages", json={})
+        assert result.status_code == 502
+        assert "private upstream details" not in result.text
+        assert c.get("/api/usage").json()["recent"][0]["status"] == 502
+
+
+def test_rate_card_reloads_between_calls(tmp_path, monkeypatch):
+    from app import pricing
+
+    rates = tmp_path / "pricing.yaml"
+    monkeypatch.setattr(pricing, "_PRICING_PATH", rates)
+    for price in (1, 2):
+        rates.write_text(f"models:\n  local:\n    input: {price}\n    output: 1\n")
+        assert pricing.cost_usd("local", 1_000_000, 0) == price
