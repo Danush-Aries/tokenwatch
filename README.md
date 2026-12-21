@@ -1,10 +1,21 @@
-# TokenWatch — LLM usage and cost monitoring
+# tokenwatch
 
 A self-hosted LLM cost dashboard. tokenwatch is a **transparent proxy** that sits
-between your app and the Anthropic / OpenAI APIs: it forwards supported API requests, reads the `usage` block from the response, prices it against an
+between your app and the Anthropic / OpenAI APIs: it passes through request bodies and query parameters, reads the `usage` block from the response, prices it against an
 editable rate card, and shows you the running spend on a live dashboard.
 
-No SDK changes beyond one line — just point your client's `base_url` at tokenwatch.
+Use non-streaming requests for cost tracking. The proxy buffers responses,
+so event streams are delivered together and SSE usage is not counted. Costs
+are estimates based on input and output tokens. Cached token discounts and
+provider-specific surcharges are outside this calculation.
+
+### Deployment boundary
+
+The dashboard and usage API have no login. Host and Docker Compose defaults
+are loopback only. For shared access put the service behind authentication
+and TLS. The proxy forwards provider credentials to the configured upstream.
+Use only trusted endpoints. Browser cookies and proxy authentication are
+excluded. No third-party scripts are needed for the dashboard.
 
 ## Features
 
@@ -15,7 +26,7 @@ No SDK changes beyond one line — just point your client's `base_url` at tokenw
 - **JSON API** at `/api/usage`
 - **One-command Docker** deploy
 
-## Quickstart
+## Quick start
 
 ### With uv
 
@@ -33,7 +44,8 @@ Open http://localhost:8000 for the dashboard.
 
 ## Point your SDK at tokenwatch
 
-Set the client `base_url` to your tokenwatch host. Auth headers are passed to the configured upstream. Use only a trusted local or authenticated deployment; never expose the proxy publicly or commit provider credentials.
+Set the client `base_url` to your tokenwatch host. Auth headers are passed
+through to the real upstream unchanged.
 
 **Anthropic (Python)**
 
@@ -71,19 +83,20 @@ All via environment variables:
 | `TOKENWATCH_UPSTREAM_ANTHROPIC`| `https://api.anthropic.com` | Anthropic upstream base URL              |
 | `TOKENWATCH_UPSTREAM_OPENAI`   | `https://api.openai.com`    | OpenAI upstream base URL                 |
 | `TOKENWATCH_DB`                | `tokenwatch.db`             | SQLite database path                     |
-| `TOKENWATCH_HOST`              | `0.0.0.0`                   | Bind host                                |
+| `TOKENWATCH_HOST`              | `127.0.0.1`                   | Bind host                                |
 | `TOKENWATCH_PORT`              | `8000`                      | Bind port                                |
 
 ### Pricing
 
-Edit `backend/app/pricing.yaml` — prices are USD per 1,000,000 tokens and the
-file is re-read on every request, so changes take effect immediately. Unknown
-models fall back to the `_default` entry and are flagged in the data.
+Edit `backend/app/pricing.yaml` — prices are USD per 1,000,000 tokens. With
+`uv run tokenwatch`, changes take effect on the next request. Docker installs
+a copy of the file, so run `docker compose up --build` after editing it.
+Unknown models fall back to the `_default` entry.
 
 ## Development
 
 ```bash
-uv run --extra dev pytest -q
+uv run --extra dev pytest -o addopts= -ra
 ```
 
 ## License

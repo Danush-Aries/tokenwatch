@@ -4,7 +4,6 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>tokenwatch — LLM cost dashboard</title>
-  <script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>
   <style>
     :root {
       --bg: #0d1117;
@@ -54,7 +53,15 @@
     .status-err { color: #f85149; }
     .empty { color: var(--muted); padding: 16px 10px; }
     footer { text-align: center; color: var(--muted); font-size: 12px; padding: 20px; }
-    canvas { max-height: 260px; }
+    .panel { overflow-x: auto; }
+    #day-chart { max-height: 260px; overflow-y: auto; }
+    #day-chart label { display: flex; align-items: center; gap: 12px; padding: 4px; }
+    #day-chart meter { flex: 1; min-width: 40px; }
+    @media (max-width: 700px) {
+      .cards { grid-template-columns: 1fr; }
+      main { padding: 12px; }
+      .value { overflow-wrap: anywhere; }
+    }
   </style>
 </head>
 <body>
@@ -80,7 +87,7 @@
 
     <section>
       <h2>Spend per day</h2>
-      <div class="panel"><canvas id="day-chart"></canvas></div>
+      <div class="panel"><div id="day-chart"></div></div>
     </section>
 
     <section>
@@ -127,68 +134,43 @@
     const fmtNum = (n) => Number(n || 0).toLocaleString();
     const fmtTime = (ts) => new Date(ts * 1000).toLocaleString();
 
-    let chart;
 
     function renderChart(byDay) {
-      const labels = byDay.map((d) => d.day);
-      const data = byDay.map((d) => d.cost_usd);
-      if (chart) {
-        chart.data.labels = labels;
-        chart.data.datasets[0].data = data;
-        chart.update();
-        return;
+      const chart = document.getElementById("day-chart");
+      const peak = byDay.reduce((max, d) => Math.max(max, d.cost_usd), 0) || 1;
+      chart.replaceChildren();
+      if (!byDay.length) chart.textContent = "No requests recorded yet.";
+      for (const day of byDay) {
+        const row = document.createElement("label");
+        const bar = document.createElement("meter");
+        bar.max = peak;
+        bar.value = day.cost_usd;
+        row.append(day.day, bar, fmtUsd(day.cost_usd));
+        chart.append(row);
       }
-      const ctx = document.getElementById("day-chart");
-      chart = new Chart(ctx, {
-        type: "bar",
-        data: {
-          labels,
-          datasets: [{ label: "USD", data, backgroundColor: "#3fb950", borderRadius: 4 }],
-        },
-        options: {
-          plugins: { legend: { display: false } },
-          scales: {
-            x: { grid: { color: "#2d333b" }, ticks: { color: "#8b949e" } },
-            y: { grid: { color: "#2d333b" }, ticks: { color: "#8b949e" } },
-          },
-        },
-      });
     }
 
-    function renderModels(rows) {
-      const tbody = document.getElementById("model-rows");
+    function renderRows(id, rows, columns, values) {
+      const table = document.getElementById(id);
+      table.replaceChildren();
       if (!rows.length) {
-        tbody.innerHTML = '<tr><td colspan="4" class="empty">No requests recorded yet.</td></tr>';
-        return;
+        const cell = table.insertRow().insertCell();
+        cell.colSpan = columns;
+        cell.className = "empty";
+        cell.textContent = "No requests recorded yet.";
       }
-      tbody.innerHTML = rows.map((r) => `
-        <tr>
-          <td>${r.model}</td>
-          <td class="num">${fmtNum(r.count)}</td>
-          <td class="num">${fmtNum(r.total_tokens)}</td>
-          <td class="num">${fmtUsd(r.cost_usd)}</td>
-        </tr>`).join("");
-    }
-
-    function renderRecent(rows) {
-      const tbody = document.getElementById("recent-rows");
-      if (!rows.length) {
-        tbody.innerHTML = '<tr><td colspan="7" class="empty">No requests recorded yet.</td></tr>';
-        return;
+      for (const item of rows) {
+        const row = table.insertRow();
+        values(item).forEach((value, index) => {
+          const cell = row.insertCell();
+          cell.textContent = value;
+          if (index >= columns - (id === "model-rows" ? 3 : 5)) cell.className = "num";
+        });
+        if (id === "recent-rows") {
+          const ok = item.status >= 200 && item.status < 300;
+          row.lastChild.classList.add(ok ? "status-ok" : "status-err");
+        }
       }
-      tbody.innerHTML = rows.map((r) => {
-        const ok = r.status >= 200 && r.status < 300;
-        return `
-        <tr>
-          <td>${fmtTime(r.ts)}</td>
-          <td>${r.model}</td>
-          <td class="num">${fmtNum(r.prompt_tokens)}</td>
-          <td class="num">${fmtNum(r.completion_tokens)}</td>
-          <td class="num">${fmtUsd(r.cost_usd)}</td>
-          <td class="num">${Math.round(r.latency_ms)} ms</td>
-          <td class="num ${ok ? "status-ok" : "status-err"}">${r.status}</td>
-        </tr>`;
-      }).join("");
     }
 
     async function refresh() {
@@ -199,8 +181,13 @@
         document.getElementById("total-tokens").textContent = fmtNum(data.summary.total_tokens);
         document.getElementById("total-requests").textContent = fmtNum(data.summary.count);
         renderChart(data.by_day || []);
-        renderModels(data.by_model || []);
-        renderRecent(data.recent || []);
+        renderRows("model-rows", data.by_model, 4, r => [
+          r.model, fmtNum(r.count), fmtNum(r.total_tokens), fmtUsd(r.cost_usd)
+        ]);
+        renderRows("recent-rows", data.recent, 7, r => [
+          fmtTime(r.ts), r.model, fmtNum(r.prompt_tokens), fmtNum(r.completion_tokens),
+          fmtUsd(r.cost_usd), Math.round(r.latency_ms) + " ms", r.status
+        ]);
       } catch (e) {
         console.error("refresh failed", e);
       }

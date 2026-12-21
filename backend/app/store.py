@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import sqlite3
 import time
-from typing import Optional
 
 _DB_PATH: str = "tokenwatch.db"
 
@@ -28,7 +27,7 @@ CREATE TABLE IF NOT EXISTS requests (
 """
 
 
-def _connect(path: Optional[str] = None) -> sqlite3.Connection:
+def _connect(path: str | None = None) -> sqlite3.Connection:
     conn = sqlite3.connect(path or _DB_PATH)
     conn.row_factory = sqlite3.Row
     return conn
@@ -50,7 +49,7 @@ def record(
     cost_usd: float,
     latency_ms: float,
     status: int,
-    ts: Optional[float] = None,
+    ts: float | None = None,
 ) -> int:
     """Insert a request row and return its new id."""
     total_tokens = prompt_tokens + completion_tokens
